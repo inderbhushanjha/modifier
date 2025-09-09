@@ -90,43 +90,57 @@ public class TableModifierService {
 
     // === STEP 2: Render updated table with iText 7 ===
     public byte[] updateCellsTagged(File pdfFile, CellLocation location, String newData) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
 
-        PdfReader reader = new PdfReader(pdfFile);
-        PdfWriter writer = new PdfWriter(out);
-        PdfDocument pdfDoc = new PdfDocument(reader, writer);
-        pdfDoc.setTagged();
-        pdfDoc.getCatalog().setLang(new PdfString("en-US"));
+        PdfDocument pdfDoc = new PdfDocument(new PdfReader(pdfFile), new PdfWriter(baos));
+        pdfDoc.setTagged(); // important for PDF/UA
 
-        PdfPage page = pdfDoc.getPage(location.getPage());
-        PdfCanvas canvas = new PdfCanvas(page);
-
-        Rectangle2D bounds = location.getCell().getBounds();
+        // === Get coordinates of the cell ===
+        Rectangle2D rect2d = location.getCell().getBounds();
         Rectangle rect = new Rectangle(
-                (float) bounds.getX(),
-                (float) (page.getPageSize().getTop() - bounds.getY() - bounds.getHeight()),
-                (float) bounds.getWidth(),
-                (float) bounds.getHeight()
+                (float) rect2d.getX(),
+                (float) rect2d.getY(),
+                (float) rect2d.getWidth(),
+                (float) rect2d.getHeight()
         );
 
-        // Erase old content visually and mark as artifact
-        canvas.beginMarkedContentSequence(PdfName.Artifact);
-        canvas.setFillColor(com.itextpdf.kernel.colors.ColorConstants.WHITE);
-        canvas.rectangle(rect);
-        canvas.fill();
-        canvas.endMarkedContentSequence();
+        PdfPage page = pdfDoc.getPage(location.getPage());
 
-        // Add new tagged text
+        // === Step 1: cover old content ===
+        PdfCanvas canvas = new PdfCanvas(page);
+        canvas.saveState()
+                .setFillColorRgb(1, 1, 1) // white background
+                .rectangle(rect)
+                .fill()
+                .restoreState();
+
+        // === Step 2: write new text ===
         Document doc = new Document(pdfDoc);
+
+        // Use a standard font (to avoid PAC errors about missing fonts)
+        var font = PdfFontFactory.createFont(StandardFonts.HELVETICA);
+
         Paragraph p = new Paragraph(newData)
-                .setFont(PdfFontFactory.createFont(StandardFonts.HELVETICA, PdfEncodings.WINANSI, true))
-                .setFontSize(8)
-                .setFixedPosition(location.getPage(), rect.getLeft() + 2, rect.getBottom() + 2, rect.getWidth() - 4);
+                .setFont(font)
+                .setFontSize(10) // adjust to fit cell
+                .setMargin(0)
+                .setMultipliedLeading(1);
+
+        // Place at fixed position inside the cell
+        p.setFixedPosition(location.getPage(),
+                (float) rect2d.getX() + 2, // small padding
+                (float) rect2d.getY() + 2,
+                (float) rect2d.getWidth() - 4);
+
+        // Tag as table cell content (span inside a TD role)
         p.getAccessibilityProperties().setRole(StandardRoles.TD);
+
         doc.add(p);
 
         doc.close();
-        return out.toByteArray();
+        pdfDoc.close();
+
+        return baos.toByteArray();
     }
 
 
@@ -152,5 +166,26 @@ public class TableModifierService {
             return "ServiceActivation";
         }
         return "GenericTable-" + Math.abs(h.hashCode());
+    }
+
+
+    public Map<Integer, List<Table>> listAllTables(File pdfFile) throws Exception {
+        Map<Integer, List<Table>> tablesByPage = new LinkedHashMap<>();
+
+        try (PDDocument document = PDDocument.load(pdfFile)) {
+            ObjectExtractor extractor = new ObjectExtractor(document);
+            SpreadsheetExtractionAlgorithm sea = new SpreadsheetExtractionAlgorithm();
+
+            for (int pageNum = 1; pageNum <= document.getNumberOfPages(); pageNum++) {
+                Page page = extractor.extract(pageNum);
+                List<? extends Table> tables = sea.extract(page);
+
+                if (!tables.isEmpty()) {
+                    tablesByPage.put(pageNum, new ArrayList<>(tables));
+                }
+            }
+        }
+
+        return tablesByPage;
     }
 }

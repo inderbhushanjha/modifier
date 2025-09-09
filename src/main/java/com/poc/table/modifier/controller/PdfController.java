@@ -1,17 +1,15 @@
 package com.poc.table.modifier.controller;
 
 import com.poc.table.modifier.dto.CellLocation;
+import com.poc.table.modifier.service.PdfTableModifier;
 import com.poc.table.modifier.service.TableModifierService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.*;
-import org.springframework.web.bind.annotation.PatchMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
-import technology.tabula.RectangularTextContainer;
 
 import java.io.File;
+import java.util.List;
 
 @RestController
 @RequestMapping("/pdf")
@@ -19,6 +17,9 @@ public class PdfController {
 
     @Autowired
     private TableModifierService tableModifierService;
+
+    @Autowired
+    private PdfTableModifier service;
 
     @PatchMapping("/content")
     public ResponseEntity<byte[]> updatePdf(@RequestParam("file") MultipartFile file) throws Exception {
@@ -40,9 +41,36 @@ public class PdfController {
             headers.setContentType(MediaType.APPLICATION_PDF);
             headers.setContentDisposition(ContentDisposition.attachment().filename("updated.pdf").build());
             return ResponseEntity.ok().headers(headers).body(updatedPdf);
-        }catch (Exception e){
+        } catch (Exception e) {
             tempFile.delete();
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(("Error processing PDF : " + e.getMessage()).getBytes());
         }
+    }
+
+
+    @GetMapping("/tables")
+    public ResponseEntity<?> listTables(@RequestParam("file") MultipartFile file) throws Exception {
+        File input = File.createTempFile("upload", ".pdf");
+        file.transferTo(input);
+
+
+        File output = new File("C:/pacVerification_modified.pdf");
+
+        PdfTableModifier service = new PdfTableModifier();
+
+        List<technology.tabula.Table> tables = service.extractTables(input);
+        technology.tabula.Table table3 = service.findTable3(tables);
+
+        if (table3 != null) {
+            List<List<String>> modified = service.cloneAndModify(table3);
+
+            // Table 3 starts on page 4 in your PDF
+            service.insertTableBelow(input, output, table3, modified, 4);
+            return ResponseEntity.ok("✅ Modified table inserted into " + output.getAbsolutePath());
+        } else {
+            return ResponseEntity.ok("❌ Table 3 not found!");
+        }
+
+
     }
 }
